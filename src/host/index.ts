@@ -160,6 +160,7 @@ import {
 import { profileNameFrom, storageEntries } from './storage-paths';
 import { parseStateWaitQuery, PollStateStore } from './state';
 import { composeSystemPrompt, petPersona } from './persona';
+import { resolveAuthenticatedSiteUrl } from './site-url';
 import {
   HelperProcess,
   defaultElectronExe,
@@ -997,7 +998,8 @@ export function apply(ctx: any): void {
     // 签名 Cookie，其余请求一律 401 —— 默认浏览器没有该 authority 的 Cookie 时必然打不开（#87）。
     // 令牌等价登录态：只经子进程环境变量递到 helper 内存，不落盘、不进日志；authority 必须保持
     // 127.0.0.1（与 localhost 算两套 Cookie），故这里传 origin 而不是另拼地址。
-    const siteUrl = ctx.connection.authenticatedUrl(origin);
+    // DSH ≥ 0.2.2-rc.2 把 authenticatedUrl 从 ctx.connection 挪到了 Token 提供方，解析细节见 site-url.ts。
+    const siteUrl = resolveAuthenticatedSiteUrl(ctx.connection, origin);
     // 桌面渲染端也从同一份 handlePetRoute 拿成品配置（每只宠物一个局部小窗口；经管道，不走 HTTP——
     // DSH Desktop 2.0.3+ 会拦插件自拉进程的裸 HTTP 请求，浏览器访问闸门只放行带令牌的请求）
     const configUrl = `${origin}${ROUTE_PREFIX}/config`;

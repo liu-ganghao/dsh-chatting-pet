@@ -2,6 +2,10 @@
 
 会说话、会记事、会自己找话题的 DSH 桌宠。基于 [dsh-pet](https://github.com/PC2005-cloud/dsh-pet)（MIT）的 fork，内置：
 
+> **维护 fork 说明**：本仓库由 liu-ganghao 维护，fork 自 [flhy666/dsh-chatting-pet](https://github.com/flhy666/dsh-chatting-pet) v0.3.3（上游基于 [dsh-pet](https://github.com/PC2005-cloud/dsh-pet)，MIT）。
+> 当前版本 **0.3.4** 适配 DSH **0.3.0-rc.2**：修复 0.2.2-rc.2 起移除的 `ctx.connection.authenticatedUrl`，并声明 `engines.dsh`。
+> 相对上游的改动见 [CHANGELOG.md](CHANGELOG.md)；维护者同步上游的方式见文末「从上游同步」。
+
 - **语音输出**：Edge 神经语音（免费）/ 阿里云百炼（可选，更会表达情绪）
 - **语音聊天**：长按 `C`（可改键）或右键桌宠说话 → 识别 → 桌宠语音回复
 - **闲聊模式**：主动搭话；关着时每 1–2 分钟、开着时每 30 秒掷 50%
@@ -21,6 +25,8 @@ dsh plugin --profile desktop add dsh-chatting-pet
 ```powershell
 dsh plugin --profile desktop add github:flhy666/dsh-chatting-pet
 ```
+
+从本地目录安装（本仓库的推荐方式，改动即时生效）：DSH **插件页 → 添加插件**，选择本仓库目录。
 
 装完重启 DSH。桌面宠物使用 `%DSH_HOME%\dsh-pet\` 作为配置目录（与 dsh-pet 兼容，可与原版互斥安装）。
 
@@ -46,3 +52,13 @@ dsh plugin --profile desktop add github:flhy666/dsh-chatting-pet
 ## 许可证
 
 MIT。原项目 [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) © PC2005-cloud；本 fork 的语音/人格/记忆/B站部分由 flhy666 维护。
+
+## 从上游同步（维护者）
+
+```powershell
+git fetch upstream
+git merge upstream/main        # 或 cherry-pick 指定提交
+node --test "src/**/*.test.ts" # 基线：上游自带 26 个测试文件因无扩展名 import 在 Node 下跑不起来，不要为此意外新增失败
+```
+
+上游仓库只发布构建产物（`lib/` 有跟踪、构建链未公开）：改 `src/` 的同时必须同步修改 `lib/index.js` 里对应的 `//#region src/...` 分区，两处保持等价。
