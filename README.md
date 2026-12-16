@@ -26,7 +26,8 @@ dsh plugin --profile desktop add dsh-chatting-pet
 dsh plugin --profile desktop add github:flhy666/dsh-chatting-pet
 ```
 
-从本地目录安装（本仓库的推荐方式，改动即时生效）：DSH **插件页 → 添加插件**，选择本仓库目录。
+从本地目录安装（本仓库的推荐方式，改动即时生效）：先在仓库目录执行 `npm install --omit=dev`，再在 DSH **插件页 → 添加插件** 选择本仓库目录。
+仓库自带的 `.npmrc` 关闭了 npm 的 peer 自动安装——否则 npm 会把注册表上陈旧的 `@deepseek-ai/*`（0.2.x 的 cordis、dsh-*）装进本目录，Host 加载 `lib/index.js` 时会先命中这些副本而出现双份。
 
 装完重启 DSH。桌面宠物使用 `%DSH_HOME%\dsh-pet\` 作为配置目录（与 dsh-pet 兼容，可与原版互斥安装）。
 
