@@ -1,7 +1,7 @@
 {
   "name": "dsh-chatting-pet",
   "version": "0.3.5",
-  "description": "会说话的桌宠：语音输出/语音聊天、闲聊模式、记忆库、人格切换、B站自刷、QQ 人设记忆。基于 dsh-pet (MIT) 的 fork；本仓库为 liu-ganghao 维护版（fork 自 flhy666/dsh-chatting-pet v0.3.3），适配 DSH 0.3。",
+  "description": "DSH 桌宠（fork 维护版）：适配 DSH 0.3，托盘控制面板（显示/隐藏、语音朗读、音色、打开 DSH、重启、退出），修复 Windows 关机卡住；保留语音输出/闲聊/记忆库/人格/B站/QQ 人设。fork 自 flhy666/dsh-chatting-pet v0.3.3。",
   "icon": "assets/logo.png",
   "keywords": [
     "dsh",
@@ -16,13 +16,13 @@
     "cordis",
     "web-ui"
   ],
-  "homepage": "https://github.com/liu-ganghao/dsh-chatting-pet#readme",
+  "homepage": "https://github.com/liu-ganghao/dsh-pet-next#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/liu-ganghao/dsh-chatting-pet.git"
+    "url": "git+https://github.com/liu-ganghao/dsh-pet-next.git"
   },
   "bugs": {
-    "url": "https://github.com/liu-ganghao/dsh-chatting-pet/issues"
+    "url": "https://github.com/liu-ganghao/dsh-pet-next/issues"
   },
   "_comment": [
     "=============== dsh-pet 包清单说明 ===============",

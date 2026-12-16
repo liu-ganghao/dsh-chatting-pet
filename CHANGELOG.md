@@ -13,6 +13,7 @@
 - **菜单**：宠物开关 | 语音朗读 / 语音音色 | 打开 DSH / 重启桌宠 / 退出桌宠。「打开 DSH」复用渲染端右键菜单的 `openDsh`（桌面版唤起主窗口、dsh web 开浏览器）；「重启桌宠」走宿主 `POST /reload`。
 - **取舍**：「语音聊天」（依赖未安装的 SenseVoice 识别模型）、「闲聊模式」（依赖 `dsh-computer-use-win` 读屏插件）不进托盘；函数保留，右键菜单 / 网页端仍可用。
 - **守卫**：新增 `src/host/tray-menu.test.ts`（12 例）钉住以上全部——作用域与初始化顺序、菜单项、`dsh://open` 仍只出现一次、开关读实时状态、session-end。
+- **仓库**：GitHub 仓库名改为 **dsh-pet-next**（包名 `dsh-chatting-pet` 不变），简介改为突出主要改动；仓库内 homepage / repository / bugs / README / NOTICE 同步。旧地址 `liu-ganghao/dsh-chatting-pet` 由 GitHub 自动重定向。
 
 ## 0.3.4（2026-12-16）
 
