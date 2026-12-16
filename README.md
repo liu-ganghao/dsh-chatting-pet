@@ -16,18 +16,25 @@
 
 ## 安装
 
+从本仓库（公开，适配 DSH 0.3）：
+
+```powershell
+dsh plugin --profile desktop add github:liu-ganghao/dsh-chatting-pet
+```
+
+- 没有命令行时：DSH **插件页 → 添加插件**，填入 `github:liu-ganghao/dsh-chatting-pet`。
+- 仓库已带构建产物 `lib/`，**不需要任何构建授权**；pnpm 会把版本钉到具体 commit（见 profile 的 `pnpm-lock.yaml`），要显式锁定可写 `github:liu-ganghao/dsh-chatting-pet#<sha>`。
+- 更新到最新提交：`dsh plugin --profile desktop update dsh-chatting-pet`（`dsh plugin` 原样转发给 pnpm）；卸载：`dsh plugin --profile desktop remove dsh-chatting-pet`。
+
+上游原版（npm，只兼容 DSH 0.2；DSH 0.3 下会被拒载）：
+
 ```powershell
 dsh plugin --profile desktop add dsh-chatting-pet
 ```
 
-或从 GitHub：
-
-```powershell
-dsh plugin --profile desktop add github:flhy666/dsh-chatting-pet
-```
-
-从本地目录安装（本仓库的推荐方式，改动即时生效）：先在仓库目录执行 `npm install --omit=dev`，再在 DSH **插件页 → 添加插件** 选择本仓库目录。
+开发者：从本地目录安装（改动即时生效，推荐开发时用）：先在仓库目录执行 `npm install --omit=dev`，再在 DSH **插件页 → 添加插件** 选择本仓库目录。
 仓库自带的 `.npmrc` 关闭了 npm 的 peer 自动安装——否则 npm 会把注册表上陈旧的 `@deepseek-ai/*`（0.2.x 的 cordis、dsh-*）装进本目录，Host 加载 `lib/index.js` 时会先命中这些副本而出现双份。
+从本地目录切换回 GitHub 安装时，若 `add` 报 `ERR_PNPM_EPERM ... rename`，是 pnpm 卸载 `link:` 后遗留了指向本地目录的 junction：用 `cmd /c rmdir "<profile>\node_modules\dsh-chatting-pet"`（不带 `/s`，只删联接）清掉后重试。
 
 装完重启 DSH。桌面宠物使用 `%DSH_HOME%\dsh-pet\` 作为配置目录（与 dsh-pet 兼容，可与原版互斥安装）。
 
