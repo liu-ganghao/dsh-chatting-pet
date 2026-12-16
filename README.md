@@ -34,7 +34,8 @@ dsh plugin --profile desktop add dsh-chatting-pet
 
 开发者：从本地目录安装（改动即时生效，推荐开发时用）：先在仓库目录执行 `npm install --omit=dev`，再在 DSH **插件页 → 添加插件** 选择本仓库目录。
 仓库自带的 `.npmrc` 关闭了 npm 的 peer 自动安装——否则 npm 会把注册表上陈旧的 `@deepseek-ai/*`（0.2.x 的 cordis、dsh-*）装进本目录，Host 加载 `lib/index.js` 时会先命中这些副本而出现双份。
-从本地目录切换回 GitHub 安装时，若 `add` 报 `ERR_PNPM_EPERM ... rename`，是 pnpm 卸载 `link:` 后遗留了指向本地目录的 junction：用 `cmd /c rmdir "<profile>\node_modules\dsh-chatting-pet"`（不带 `/s`，只删联接）清掉后重试。
+> **从本地目录（`link:`）切换到 GitHub 安装前必读。** pnpm 卸载 `link:` 时只改 package.json，`node_modules\dsh-chatting-pet` 这个指向本地仓库的 junction 会残留；紧接着 `add github:…` 时 pnpm 在重命名前清理旧目录，**会顺着 junction 递归删除本地仓库里的文件**（实测删掉了 `.git/HEAD`、`config`、`index`，直到撞上 EPERM 才停，然后报 `ERR_PNPM_EPERM … rename`）。
+> 安全顺序：`remove` → 检查 `<profile>\node_modules\dsh-chatting-pet` 是否仍是 junction → `cmd /c rmdir "<profile>\node_modules\dsh-chatting-pet"`（**不带 `/s`**，只删联接）→ 再 `add`。
 
 装完重启 DSH。桌面宠物使用 `%DSH_HOME%\dsh-pet\` 作为配置目录（与 dsh-pet 兼容，可与原版互斥安装）。
 
