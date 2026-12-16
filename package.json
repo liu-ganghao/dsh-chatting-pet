@@ -75,6 +75,8 @@
     "scripts/ensure-electron.mjs",
     "cordis.patch.yml",
     "README.md",
+    "NOTICE.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
