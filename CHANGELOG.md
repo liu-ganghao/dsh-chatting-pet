@@ -2,6 +2,18 @@
 
 本文件记录 liu-ganghao 维护版相对上游 [flhy666/dsh-chatting-pet](https://github.com/flhy666/dsh-chatting-pet) 的改动。
 
+## 0.3.5（2026-12-16）
+
+托盘：从"有个图标"变成能用的控制面板。上游 0.3.3 的托盘在 Windows 上实际不可用（图标有、菜单绑不上）；本版把 2026-12-09/10 实机排障时打在 `node_modules` 里的修复正式做进仓库，并补齐控制项。
+
+- **修复 · 托盘菜单绑不上**：上游把 `dshPetVoice` 声明在 `app.whenReady` 回调里，模块级的 `startTray()` 看不见它 → `ReferenceError: dshPetVoice is not defined` 被 catch 吞掉。现为模块级 `let` + 幂等 `initDshPetVoice()`，在 `startTray()` 之前调用。
+- **修复 · 开关只能往一个方向切**：Windows 托盘菜单的 checkbox / radio 是建菜单那一刻的快照，`click` 里读 `item.checked` 翻转恒为同一个值（「闲聊模式」连点 7 次全是开启）。语音开关改为读实时配置；菜单抽成 `buildTrayTemplate()` / `rebuildTrayMenu()`，语音项点完整体重建，勾选与「语音音色」的 radio 才会刷新。
+- **修复 · 关不掉 / 关机卡住**：原版没有退出项；`window-all-closed` 因托盘存在直接 `return`，Windows 关机时进程不退、等超时被强杀。补 Windows `session-end` → `app.exit(0)`。
+- **修复 · 左键右键都没菜单**：只用 `setContextMenu`（右键由系统弹），Windows 左键手动 `popUpContextMenu()`（不传参）；不再给 `right-click` 另绑一套（Win11 新托盘下两套机制打架）。
+- **菜单**：宠物开关 | 语音朗读 / 语音音色 | 打开 DSH / 重启桌宠 / 退出桌宠。「打开 DSH」复用渲染端右键菜单的 `openDsh`（桌面版唤起主窗口、dsh web 开浏览器）；「重启桌宠」走宿主 `POST /reload`。
+- **取舍**：「语音聊天」（依赖未安装的 SenseVoice 识别模型）、「闲聊模式」（依赖 `dsh-computer-use-win` 读屏插件）不进托盘；函数保留，右键菜单 / 网页端仍可用。
+- **守卫**：新增 `src/host/tray-menu.test.ts`（12 例）钉住以上全部——作用域与初始化顺序、菜单项、`dsh://open` 仍只出现一次、开关读实时状态、session-end。
+
 ## 0.3.4（2026-12-16）
 
 适配 DSH 0.3.0-rc.2。上游 0.3.3 在该版本被拒载（`incompatible-version`：peer 范围 `^0.2.0-rc.1` 不接受 0.3）；强制豁免后激活报 `TypeError: ctx.connection.authenticatedUrl is not a function`。

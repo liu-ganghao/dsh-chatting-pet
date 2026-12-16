@@ -2444,29 +2444,24 @@ module.exports = function attachVoice(deps) {
   function trayItems() {
     const cfg = readConfig();
     const current = currentPresetId(cfg);
+    // 【托盘项取舍】「语音聊天」与「闲聊模式」不进托盘：
+    //   · 语音聊天依赖本地语音识别（SenseVoice 运行时首次使用需下载），缺模型时点了只会没反应；
+    //   · 闲聊模式依赖 dsh-computer-use-win（桌面读屏插件），缺失时只能瞎聊。
+    // 两个函数（triggerVoiceChat / setIdleChat）保留：桌宠右键菜单与网页端仍可用。
+    //
+    // 【开关必须读实时状态】Windows 托盘菜单的 checkbox / radio 是**建菜单那一刻的快照**，click 里
+    // item.checked 不会刷新：原版 setIdleChat 对 item.checked 取反，在初始为 false 时恒为 true → 每次
+    // 点都是「开启」，永远关不掉。点完后的勾选刷新由 main.js 的 rebuildTrayMenu 整体重建菜单完成。
     return [
       { type: 'separator' },
       {
         label: '语音朗读',
         type: 'checkbox',
         checked: cfg.enabled !== false,
-        click: (item) => {
-          const next = writeConfig({ enabled: !item.checked });
-          item.checked = next.enabled !== false;
-          if (item.checked) enqueue({ text: '语音已打开～', petId: '' });
-        },
-      },
-      {
-        label: '语音聊天',
-        click: () => triggerVoiceChat(),
-      },
-      {
-        label: '闲聊模式（每 10 秒按概率读屏搭话）',
-        type: 'checkbox',
-        checked: idleState.enabled === true,
-        click: (item) => {
-          const st = setIdleChat(!item.checked);
-          item.checked = st.idleChat === true;
+        click: () => {
+          const live = readConfig().enabled !== false;
+          const next = writeConfig({ enabled: !live });
+          if (next.enabled !== false) enqueue({ text: '语音已打开～', petId: '' });
         },
       },
       {

@@ -660,14 +660,16 @@ async function handleBridgeRequest(request) {
   return new Response(resp.body ?? '', { status: resp.status || 200, headers });
 }
 
-// ---------- 系统托盘：桌面端显示开关 ----------
+// ---------- 系统托盘：桌面端控制面板 ----------
 // 为什么托盘放在本进程：它是桌面模式唯一「不进浏览器」的入口。某只宠物的 display 被改成
 // web/none 之后，它在桌面上就没有窗口了，**它自己的右键菜单也跟着消失**；托盘是此时唯一还能
 // 把它切回桌面的地方（宿主的设置页要开浏览器）。所以本进程在「一只桌面宠物都没有」时也必须
 // 活着——宿主侧的判据是 desktopModeEverActive（见 src/host/index.ts）。
 // 数据不新增任何通道：读配置与写回都走渲染端在用的同一条 bridge（手动 start-desktop 流退回 HTTP）。
-// 菜单是静态的，但每次切换 display 都会让宿主重启本进程（syncDesktop），新进程按新配置重建菜单，
-// 所以这里不需要任何「重建菜单刷新勾选」的逻辑。
+// 菜单：宠物开关 | 语音朗读 / 语音音色 | 打开 DSH / 重启桌宠 / 退出桌宠。
+// 刷新策略：宠物开关写回后宿主会重启本进程（syncDesktop），新进程按新配置重建菜单；语音项则由本进程
+// 在点完后整体重建菜单（rebuildTrayMenu）——Windows 托盘菜单的勾选/单选是建菜单那一刻的快照，
+// 在 click 里改 item.checked 不会反映到 UI。
 
 const PET_ROUTE = '/dsh-pet-7340';
 const ORIGIN = new URL(process.env.DSH_PET_CONFIG_URL || 'http://127.0.0.1:3080/dsh-pet-7340/config').origin;
@@ -692,6 +694,78 @@ const toggleDisplay = (display) =>
 
 let tray = null;
 
+/**
+ * 语音模块句柄，必须在**模块作用域**。上游 0.3.3 把它 const 在 app.whenReady 的回调里，而拼托盘菜单的
+ * startTray() 是模块级函数——看不见它，初始化一跑到拼菜单那行就 ReferenceError，被 catch 吞掉只剩一行
+ * stderr：图标注册了、菜单永远绑不上（左键右键都没反应）。守卫见 src/host/tray-menu.test.ts。
+ */
+let dshPetVoice = null;
+
+/**
+ * 初始化语音模块（幂等）：语音输出 / 语音聊天（Edge 在线神经语音 / 本机 SAPI 双引擎）。
+ * 文件缺失或初始化失败时静默降级为 null，绝不影响桌宠本体。
+ */
+function initDshPetVoice() {
+  if (dshPetVoice) return dshPetVoice;
+  try {
+    dshPetVoice = require('./voice-module.js')({
+      app,
+      ipcMain,
+      windows,
+      baseDir: __dirname,
+      dshHome: process.env.DSH_HOME || path.join(process.env.USERPROFILE || process.env.HOME || '', '.dsh'),
+      hostRequest,
+      petRoute: PET_ROUTE,
+    });
+  } catch (voiceError) {
+    console.error('[dsh-pet-voice] init failed:', String(voiceError && voiceError.message ? voiceError.message : voiceError));
+    dshPetVoice = null;
+  }
+  return dshPetVoice;
+}
+
+// 「打开网站」：交给**系统默认浏览器**打开（等效于网页里 Ctrl+点击链接新标签页），不建专属窗口——
+// 宠物窗口机制是透明小窗，不该承载常规网页浏览。URL 由渲染端从 configUrl 推导 = DSH webServer 端口，
+// 端口变化自动跟随；托盘「打开 DSH」则直接传 ORIGIN（同一来源）。
+const openSite = (url) => {
+  // 宿主注入的已鉴权站点 URL（含本进程启动令牌）：DSH 只在 `GET /` 接受它并换发绑定 authority 的
+  // 浏览器 Cookie，裸 origin 在默认浏览器里必然 401（#87）。令牌等价登录态，所以**只在与目标同
+  // origin 时**才启用——绝不让它被带去别的站点；取不到该变量（旧宿主 / standalone / 手写
+  // start-desktop）时，行为与以前完全一致。
+  let target = url;
+  const authed = process.env.DSH_PET_SITE_URL || '';
+  if (/^https?:[/][/]/.test(authed)) {
+    try {
+      if (new URL(authed).origin === new URL(url).origin) target = authed;
+    } catch {
+      /* 形状不对：保持裸地址（原行为） */
+    }
+  }
+  shell.openExternal(target).catch((error) => {
+    console.error('[dsh-pet-desktop-helper] openExternal failed:', error);
+  });
+};
+
+/**
+ * 按宿主形态打开 DSH（渲染端右键菜单与托盘共用）。去向由 OPEN_TARGET 决定（宿主按自身形态注入）：
+ *   desktop（宿主 = DSH 桌面应用）→ 用应用自注册的 dsh:// 协议把主窗口叫回前台：已运行则第二个实例
+ *     被单实例锁拦下、宿主收到 second-instance 后 focusPrimaryWindow()；未运行则协议直接把应用拉起来。
+ *     比 spawn 宿主 exe 干净——不必处理 ELECTRON_RUN_AS_NODE（spawn 继承它就成了 node 模式，起不了界面）
+ *     与安装路径探测。
+ *   site（dsh web / 独立模式）→ 系统默认浏览器打开站点。
+ */
+const openDsh = (url) => {
+  if (OPEN_TARGET === 'desktop') {
+    // 协议未注册（绿色版 / 注册表被清）时回落成打开站点，至少不是"点了没反应"
+    shell.openExternal('dsh://open').catch((error) => {
+      console.error('[dsh-pet-desktop-helper] open dsh:// failed, falling back to site:', error);
+      openSite(url);
+    });
+    return;
+  }
+  openSite(url);
+};
+
 /** 写回某只宠物的 display：宿主写完配置会重启本进程，响应可能永远不回（同 sprite.js 的 setPetDisplay） */
 function traySetPetDisplay(id, display) {
   hostRequest('POST', PET_ROUTE + '/pet-display', JSON.stringify({ id, display })).catch((e) => {
@@ -714,46 +788,105 @@ function trayIcon() {
 }
 
 /**
- * 建托盘：列出**配置里全部**宠物（含 display 为 web/none 的——它们当前不在桌面上、勾是空的，
- * 点一下就能送回来，这是托盘相对宠物右键菜单的增量）。勾 = 当前 display 含 desktop/both。
+ * 从宿主拉配置并摊平出托盘要的宠物列表 [{id,name,display}]：**配置里全部**宠物都列出（含 display 为
+ * web/none 的——它们当前不在桌面上、勾是空的，点一下就能送回来，这是托盘相对宠物右键菜单的增量）。
  */
+async function trayPets() {
+  const resp = await hostRequest('GET', PET_ROUTE + '/config');
+  const merged = JSON.parse(resp.body || '{}');
+  // 成品聚合的形状是 { <条目>: <整份配置文档> }——**顶层键不是宠物**，宠物在各条目的
+  // `pets` 数组里。与渲染端同一契约（renderer.js 的 loadConfig → S.flattenConfigPets，
+  // 规则源码见 src/shared/config.ts:26）。托盘只要 id/name/display，故不吹条目级字段。
+  // 踩过的坑：把条目本身当宠物读 → name/display 恒为 undefined → 标题回落成 id（菜单只剩
+  // 一个条目）、勾选恒为未选中、点击恒提交 desktop（现象就是「显示与不显示没区别」）。
+  return Object.values(merged)
+    .flatMap((conf) => (conf && Array.isArray(conf.pets) ? conf.pets : []))
+    .map((pet) => ({
+      id: String((pet && pet.id) || ''),
+      name: String((pet && pet.name) || '').trim(), // host 已保证 name 缺失时回落 id
+      display: String((pet && pet.display) || ''),
+    }))
+    .filter((pet) => pet.id);
+}
+
+/** 给语音项（含子菜单）的 click 包一层「点完重建菜单」：勾选与「语音音色」的 radio 只有重建才会刷新 */
+function withMenuRefresh(items) {
+  const refresh = (click) => (...args) => {
+    try {
+      click(...args);
+    } finally {
+      setTimeout(rebuildTrayMenu, 0);
+    }
+  };
+  return items.map((it) => {
+    if (!it || typeof it !== 'object') return it;
+    const next = { ...it };
+    if (typeof it.click === 'function') next.click = refresh(it.click);
+    if (Array.isArray(it.submenu)) next.submenu = withMenuRefresh(it.submenu);
+    return next;
+  });
+}
+
+/**
+ * 托盘菜单模板。返回 null 表示配置里没有任何宠物：没有可控制的对象，不建托盘。
+ */
+async function buildTrayTemplate() {
+  const pets = await trayPets();
+  if (!pets.length) return null;
+  const voice = initDshPetVoice();
+  const voiceItems = withMenuRefresh((voice && typeof voice.trayItems === 'function' && voice.trayItems()) || []);
+  return [
+    ...pets.map((pet) => ({
+      label: pet.name || pet.id,
+      type: 'checkbox',
+      checked: isDesktopDisplay(pet.display),
+      // 宿主写完配置会重启本进程、新进程重建菜单，这里不需要刷新勾
+      click: () => traySetPetDisplay(pet.id, toggleDisplay(pet.display)),
+    })),
+    ...voiceItems,
+    { type: 'separator' },
+    // 托盘是桌面端唯一不进浏览器的入口：这几项是「出了问题不用开任务管理器」的保底
+    { label: '打开 DSH', click: () => openDsh(ORIGIN) },
+    { label: '重启桌宠', click: () => restartHelper() },
+    { label: '退出桌宠', click: () => app.quit() },
+  ];
+}
+
+/** 重建并安装托盘菜单（语音项点完后调用；任何需要刷新勾选的时候也可以直接调） */
+async function rebuildTrayMenu() {
+  if (!tray || tray.isDestroyed()) return;
+  try {
+    const template = await buildTrayTemplate();
+    if (template) tray.setContextMenu(Menu.buildFromTemplate(template));
+  } catch (e) {
+    console.error('[dsh-pet-desktop-helper] tray menu rebuild failed:', String(e && e.message ? e.message : e));
+  }
+}
+
+/** 托盘「重启桌宠」：走宿主的 /reload（与桌宠右键菜单「重载配置」同一条路）。发起者就是即将被换掉的
+ *  本进程，宿主不 await、响应可能永远不回，所以只 fire-and-forget */
+function restartHelper() {
+  hostRequest('POST', PET_ROUTE + '/reload').catch((e) => {
+    console.error('[dsh-pet-desktop-helper] tray reload failed:', String(e && e.message ? e.message : e));
+  });
+}
+
+/** 建托盘：拉配置 → 建菜单 → 绑事件。不 await（建窗与建托盘互不依赖），内部自己等 bridge 回调服务就绪 */
 async function startTray() {
   try {
     // 请求行要携带回调 URL，而端口在 startBridgeCallback 的 listen 回调里才有值（最多等 2s）
     for (let i = 0; BRIDGE && !bridgeCallbackUrl && i < 100; i += 1) {
       await new Promise((r) => setTimeout(r, 20));
     }
-    const resp = await hostRequest('GET', PET_ROUTE + '/config');
-    const merged = JSON.parse(resp.body || '{}');
-    // 成品聚合的形状是 { <条目>: <整份配置文档> }——**顶层键不是宠物**，宠物在各条目的
-    // `pets` 数组里。与渲染端同一契约（renderer.js 的 loadConfig → S.flattenConfigPets，
-    // 规则源码见 src/shared/config.ts:26）。托盘只要 id/name/display，故不吹条目级字段。
-    // 踩过的坑：把条目本身当宠物读 → name/display 恒为 undefined → 标题回落成 id（菜单只剩
-    // 一个条目）、勾选恒为未选中、点击恒提交 desktop（现象就是「显示与不显示没区别」）。
-    const pets = Object.values(merged)
-      .flatMap((conf) => (conf && Array.isArray(conf.pets) ? conf.pets : []))
-      .map((pet) => ({
-        id: String((pet && pet.id) || ''),
-        name: String((pet && pet.name) || '').trim(), // host 已保证 name 缺失时回落 id
-        display: String((pet && pet.display) || ''),
-      }))
-      .filter((pet) => pet.id);
-    if (!pets.length) return; // 配置里没有任何宠物：没有可切换的对象，不建托盘
+    const template = await buildTrayTemplate();
+    if (!template) return;
     tray = new Tray(trayIcon());
     tray.setToolTip('dsh-pet 桌面宠物');
-    tray.setContextMenu(
-      Menu.buildFromTemplate(
-        pets.map((pet) => ({
-          label: pet.name || pet.id,
-          type: 'checkbox',
-          checked: isDesktopDisplay(pet.display),
-          click: () => traySetPetDisplay(pet.id, toggleDisplay(pet.display)),
-        })),
-        ...((dshPetVoice && dshPetVoice.trayItems && dshPetVoice.trayItems()) || []),
-      ),
-    );
-    // Windows 上 setContextMenu 只接管右键，左键默认什么都不做（macOS 相反：左键即弹菜单）
+    // 只用 setContextMenu：右键由系统自动弹菜单。Windows 上它不接管左键，左键由下面手动弹（不传参 = 当前
+    // context menu）；不再给 right-click 另绑 popUpContextMenu——Win11 新托盘下两套机制打架，表现为「点了没反应」。
+    tray.setContextMenu(Menu.buildFromTemplate(template));
     if (TRAY_PLATFORM.leftClickPopsMenu) tray.on('click', () => tray.popUpContextMenu());
+    console.error('[dsh-pet-desktop-helper] tray ready: items=' + template.length);
   } catch (e) {
     console.error('[dsh-pet-desktop-helper] tray init failed:', String(e && e.message ? e.message : e));
   }
@@ -795,30 +928,15 @@ app.whenReady().then(() => {
   // macOS：桌面宠物不该占 Dock——托盘才是桌面端的常驻入口，Dock 里多一个图标只会碍事
   if (TRAY_PLATFORM.hideDock && app.dock) app.dock.hide();
 
+  // 语音模块：必须在托盘之前初始化（托盘菜单要拼它的项）；失败静默降级为 null
+  initDshPetVoice();
+
   // 托盘：不 await（建窗与建托盘互不依赖），内部自己等 bridge 回调服务就绪
   void startTray();
 
   createPetWindows();
 
   // 宠物窗口跟随：renderer 逐帧上报窗口内容区位置/尺寸
-  // dsh-pet-voice: 语音输出/语音聊天模块（Edge 在线神经语音 / 本机 SAPI 双引擎）。
-// 文件缺失或初始化失败时静默降级，绝不影响桌宠本体。
-const dshPetVoice = (() => {
-  try {
-    return require('./voice-module.js')({
-      app,
-      ipcMain,
-      windows,
-      baseDir: __dirname,
-      dshHome: process.env.DSH_HOME || path.join(process.env.USERPROFILE || process.env.HOME || '', '.dsh'),
-      hostRequest,
-      petRoute: PET_ROUTE,
-    });
-  } catch (voiceError) {
-    console.error('[dsh-pet-voice] init failed:', String(voiceError && voiceError.message ? voiceError.message : voiceError));
-    return null;
-  }
-})();
 ipcMain.on('pet:set-bounds', (event, bounds) => {
     const win = BrowserWindow.fromWebContents(event.sender);
     if (!win || win.isDestroyed()) return;
@@ -933,46 +1051,11 @@ ipcMain.on('pet:set-bounds', (event, bounds) => {
     inputRegions.set(win.id, { dragging: input.dragging === true, rects });
   });
 
-  // 右键菜单「打开网站」：交给**系统默认浏览器**打开（等效于网页里 Ctrl+点击链接新标签页），
-  // 不建专属窗口——宠物窗口机制是透明小窗，不该承载常规网页浏览。URL 由渲染端从
-  // configUrl 推导 = DSH webServer 端口，端口变化自动跟随
-  const openSite = (url) => {
-    // 宿主注入的已鉴权站点 URL（含本进程启动令牌）：DSH 只在 `GET /` 接受它并换发绑定 authority 的
-    // 浏览器 Cookie，裸 origin 在默认浏览器里必然 401（#87）。令牌等价登录态，所以**只在与目标同
-    // origin 时**才启用——绝不让它被带去别的站点；取不到该变量（旧宿主 / standalone / 手写
-    // start-desktop）时，行为与以前完全一致。
-    let target = url;
-    const authed = process.env.DSH_PET_SITE_URL || '';
-    if (/^https?:[/][/]/.test(authed)) {
-      try {
-        if (new URL(authed).origin === new URL(url).origin) target = authed;
-      } catch {
-        /* 形状不对：保持裸地址（原行为） */
-      }
-    }
-    shell.openExternal(target).catch((error) => {
-      console.error('[dsh-pet-desktop-helper] openExternal failed:', error);
-    });
-  };
-
-  // 去向由宿主形态决定（OPEN_TARGET，宿主按自身形态注入）：
-  //   desktop（宿主 = DSH 桌面应用）→ 用应用自注册的 dsh:// 协议把主窗口叫回前台：已运行则第二个实例
-  //     被单实例锁拦下、宿主收到 second-instance 后 focusPrimaryWindow()；未运行则协议直接把应用拉起来。
-  //     比 spawn 宿主 exe 干净——不必处理 ELECTRON_RUN_AS_NODE（spawn 继承它就成了 node 模式，起不了界面）
-  //     与安装路径探测。
-  //   site（dsh web / 独立模式）→ 原行为：系统默认浏览器打开站点。
+  // 右键菜单「打开网站 / 打开软件」：去向规则与实现都在模块作用域的 openDsh（托盘「打开 DSH」共用）
   ipcMain.on('pet:open-site', (event, payload) => {
     const url = payload && typeof payload === 'object' ? String(payload.url || '') : '';
     if (!/^https?:[/][/]/.test(url)) return;
-    if (OPEN_TARGET === 'desktop') {
-      // 协议未注册（绿色版 / 注册表被清）时回落成打开站点，至少不是"点了没反应"
-      shell.openExternal('dsh://open').catch((error) => {
-        console.error('[dsh-pet-desktop-helper] open dsh:// failed, falling back to site:', error);
-        openSite(url);
-      });
-      return;
-    }
-    openSite(url);
+    openDsh(url);
   });
 
   // 显示器热更新：分辨率/缩放变化、插拔屏、旋转都会让桌面几何失效。原先几何只在
@@ -1254,3 +1337,21 @@ app.on('window-all-closed', () => {
   if (tray) return;
   app.quit();
 });
+
+// Windows 关机 / 注销 / 重启：系统先给每个顶层窗口发 WM_CLOSE → Electron 触发 window-all-closed →
+// 上面那个 handler 因为托盘存在直接 return，app.quit() 永远不会被调用 → 进程不退 → Windows 等超时后
+// 强杀（表现为「这个应用阻止关机」或卡半天）。Electron 在 Windows 上用 app 的 'session-end' 事件暴露
+// WM_ENDSESSION：收到后立刻 app.exit(0)——此时不能走 app.quit()，它是异步的、会再跑一遍 before-quit /
+// 关窗流程，关机路径下来不及。
+if (process.platform === 'win32') {
+  app.on('session-end', () => {
+    console.error('[dsh-pet-desktop-helper] session-end (Windows shutdown/logoff) → app.exit(0)');
+    try {
+      if (tray) tray.destroy();
+    } catch {
+      /* 退出路径：忽略 */
+    }
+    tray = null;
+    app.exit(0);
+  });
+}
